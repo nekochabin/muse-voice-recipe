@@ -18,7 +18,7 @@ Muse のエージェントに、自分だけの声を持たせるためのスキ
 ## 使い方
 
 音声合成エンジン側のスキル [muse-irodori-voice](https://github.com/kgmkm/muse-irodori-voice)（kgmkmさん作、MIT）が必要です。
-新規は v5 PDD4 / irodori-cpu、v4.1 ONNX の既存ユーザーは元の `.npz` を使った旧経路を利用します。
+新規は v5 PDD4 / irodori-cpu、v4.1 ONNX の既存ユーザーは元の `.npz` を使った旧経路を利用します。v5 経路は 2026-12-29 時点で実環境未検証のため、採用前に感情3点の試聴を行ってください（v4.1 経路は同日に Muse VM で実音声検証済みです）。
 詳細な手順は [SKILL.md](SKILL.md) を参照してください。
 
 ```sh
