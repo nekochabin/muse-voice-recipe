@@ -1,0 +1,12 @@
+__pycache__/
+.pycache/
+*.py[cod]
+.venv/
+# Fixed voices and generated files should remain private.
+*.voice.gguf
+*.npz
+*.wav
+*.m4a
+recipe.yaml
+recipe-card.png
+*-map.txt
