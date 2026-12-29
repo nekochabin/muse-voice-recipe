@@ -1,70 +1,83 @@
 #!/usr/bin/env python3
-"""候補 wav の一次審査: 平均音程(F0)・有声率・明瞭さをはかり、
-目標音程への近さで順位付けして上位を JSON で出す。
-
-使い方:
-  screen_candidates.py cand_*.wav --target-f0 260 --top 5 [--out ranking.json]
-
-声の同一性を決めるものではない。「明らかに外れた候補を聞かずに済ませる」
-ための足切りとして使う。
-"""
-import argparse, json, math, os, sys
+"""候補の音程と周期性による一次審査（声の同一性の測定ではない）。"""
+import argparse
+import json
+import math
 import numpy as np
 import soundfile as sf
 
+
 def analyze(path):
-    x, sr = sf.read(path)
+    x, sr = sf.read(path, dtype="float64")
     if x.ndim > 1:
         x = x[:, 0]
-    x = x.astype(np.float64)
-    win, hop = 2048, 1024
+    if sr < 8000:
+        raise ValueError(f"対応していないサンプルレートです: {sr} Hz")
+    if not np.isfinite(x).all():
+        raise ValueError(f"非有限の音声サンプルです: {path}")
+    # 固定サンプル数ではなく時間で窓を設定。24kHz/48kHz で同じ条件にする。
+    win, hop = round(sr * 0.064), round(sr * 0.032)
+    lo, hi = math.ceil(sr / 400), math.floor(sr / 60)
+    starts = range(0, len(x) - win + 1, hop)
     f0s, clarity = [], []
-    for i in range(0, len(x) - win, hop):
-        seg = x[i:i + win]
-        rms = np.sqrt(np.mean(seg ** 2))
-        if rms < 0.03:
-            continue
+    for start in starts:
+        seg = x[start:start + win]
         seg = seg - seg.mean()
-        ac = np.correlate(seg, seg, mode="full")[win - 1:]
-        if ac[0] <= 0:
+        if np.sqrt(np.mean(seg ** 2)) < 0.03:
             continue
-        lo, hi = int(sr / 400), int(sr / 60)  # 60〜400Hz
-        if hi >= len(ac):
+        # 重なる区間のエネルギーで正規化し、長い周期の不利を抑える。
+        ac = np.correlate(seg, seg, mode="full")[win - 1:win + hi + 1]
+        energy = np.concatenate(([0.0], np.cumsum(seg ** 2)))
+        lag = np.arange(hi + 2)
+        denom = np.sqrt(energy[win - lag] * (energy[win] - energy[lag]))
+        corr = np.divide(ac, denom, out=np.zeros_like(ac), where=denom > 0)
+        # 局所ピークを探し、同等のピークなら最初の周期を採る（倍周期誤認を減らす）。
+        peaks = np.arange(lo, hi + 1)
+        peaks = peaks[(corr[peaks] >= corr[peaks - 1]) & (corr[peaks] >= corr[peaks + 1])]
+        if not len(peaks):
             continue
-        peak = lo + int(np.argmax(ac[lo:hi]))
-        clarity.append(float(ac[peak] / ac[0]))
+        best = float(np.max(corr[peaks]))
+        if best < 0.6:
+            continue
+        peak = int(peaks[corr[peaks] >= max(0.6, best - 0.05)][0])
+        clarity.append(float(np.clip(corr[peak], 0, 1)))
         f0s.append(sr / peak)
-    if not f0s:
-        return {"file": path, "f0": None, "voiced": 0.0, "clarity": 0.0}
-    total_frames = max(1, (len(x) - win) // hop)
-    return {
-        "file": path,
-        "f0": float(np.median(f0s)),
-        "voiced": len(f0s) / total_frames,
-        "clarity": float(np.mean(clarity)),
-    }
+    return {"file": str(path), "f0": float(np.median(f0s)) if f0s else None,
+            "voiced": len(f0s) / max(1, len(starts)),
+            "clarity": float(np.mean(clarity)) if clarity else 0.0}
+
+
+def rank(files, target_f0, top):
+    if not math.isfinite(target_f0) or not 60 <= target_f0 <= 400:
+        raise ValueError("target-f0 は 60〜400 Hz の有限の値を指定してください")
+    if type(top) is not int or top < 1:
+        raise ValueError("top は正の整数を指定してください")
+    rows = [analyze(f) for f in files]
+    for row in rows:
+        row["score"] = (abs(math.log2(row["f0"] / target_f0)) - 0.15 * row["clarity"]
+                        if row["f0"] is not None else 99.0)
+    rows.sort(key=lambda row: (row["score"], row["file"]))
+    return {"target_f0": target_f0, "ranking": rows,
+            "top": [row for row in rows if row["f0"] is not None][:top]}
+
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("files", nargs="+")
     ap.add_argument("--target-f0", type=float, required=True)
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    rows = [analyze(f) for f in a.files]
-    for r in rows:
-        if r["f0"]:
-            dist = abs(math.log2(r["f0"] / a.target_f0))
-            r["score"] = dist - 0.15 * r["clarity"]  # 音程の近さ優先、明瞭さは補助
-        else:
-            r["score"] = 99.0
-    rows.sort(key=lambda r: r["score"])
-    result = {"target_f0": a.target_f0, "ranking": rows, "top": rows[:a.top]}
-    text = json.dumps(result, ensure_ascii=False, indent=2)
-    if a.out:
-        with open(a.out, "w", encoding="utf-8") as fp:
-            fp.write(text)
-    print(text)
+    try:
+        result = rank(a.files, a.target_f0, a.top)
+        output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as fp:
+                fp.write(output + "\n")
+        print(output)
+    except (OSError, ValueError, RuntimeError) as exc:
+        ap.exit(1, f"Error: {exc}\n")
+
 
 if __name__ == "__main__":
     main()
