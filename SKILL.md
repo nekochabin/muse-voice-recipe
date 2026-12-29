@@ -16,7 +16,7 @@ description: Design a Muse agent's original voice as a reproducible "recipe" —
 ## 前提
 
 - `muse-irodori-voice` が導入済みで、推論できる状態であること。
-- 新規作成は v5 PDD4（irodori-cpu）。既存の v4.1 ONNX 参照潜在（.npz）は旧経路で維持する。
+- 新規作成は v5 PDD4（irodori-cpu）。既存の v4.1 ONNX 参照潜在（.npz）は旧経路で維持する。v5 経路は 2026-12-29 時点で実環境未検証であり、採用前に感情3点を生成して人間が試聴すること（v4.1 経路は同日に Muse VM で実音声検証済み）。
 - 以下、ENGINE = ~/workspace/custom-skills/muse-irodori-voice とする。
 - 本スキルの Python には `python3 -m pip install -r requirements.txt` で依存を導入する。
   v4.1 の推論用には ENGINE の .venv を使う。日本語フォント（Linux: fonts-noto-cjk）も用意する。
@@ -131,7 +131,7 @@ python3 scripts/recipe_bundle.py speak ./recipe-v2/recipe.yaml --text "今日の
 
 `speak` は v5 専用・短い1区間（目安120字）。固定ファイルの SHA-256 とサイズ、`irodori-cpu --version` の一致を確認し、記録したモデル・精度・decoder・シード・Styleで生成する。
 不一致なら生成せず、元のファイルや環境を復旧する。自動的に別の声や別のモデルに切り替えない。
-v4.1 では `verify` の成功後、同梱の `voice.npz` と manifest の `caption`・`engine.precision`・`engine.truncation_factor`・`synthesis.seed` をエンジン側の `speak_long_text.py` に明示して生成する。実際のエンジン版の一致は利用者が確認する。
+v4.1 では `verify` の成功後、エンジン側の `tokenize_text.py`（manifest の `caption` を指定）と `infer_onnx.py` で生成する。`infer_onnx.py` には同梱の `voice.npz` を `--ref-latents` に、manifest の `engine.precision` を `--variant`、`engine.truncation_factor` を `--truncation-factor`、`synthesis.seed` を `--seed` に明示する。実際のエンジン版の一致は利用者が確認する。
 
 固定ファイルの照合はバイト一致の確認であり、モデル重み・ハードウェア・推論実装までの一致や音響的な同一性は保証しない。モデルを更新・変更するときは再試聴する。
 
